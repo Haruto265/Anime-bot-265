@@ -1,6 +1,7 @@
 require('http').createServer((q, r) => r.end('Bot running')).listen(process.env.PORT || 3000);
 
 const fs = require('fs');
+const path = require('path');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -13,14 +14,27 @@ const pino = require('pino');
 
 const NUMBER = (process.env.BOT_NUMBER || '').replace(/\D/g, '');
 const APP = 'ANIMEBOT265';
-const BANNER = 'banner.jpg';
+const BLOCKED = /(\.com|\.net|\.org|\.co\b|\bwww\b|trendybeatz|naijaloaded|tooxclusive|mp3juice|justnaija|9jaflaver|notjustok|freshmusic)/i;
 
-// pings itself so free Render is less likely to sleep
 if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => axios.get(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
 }
 
+function findBanner() {
+  try {
+    const f = fs.readdirSync(__dirname).find((n) =>
+      /^banner\.(jpe?g|png)$/.test(n.toLowerCase().replace(/\s+/g, ''))
+    );
+    return f ? path.join(__dirname, f) : null;
+  } catch (e) {
+    return null;
+  }
+}
+console.log('Banner file:', findBanner() || 'NOT FOUND');
+console.log('Files in bot folder:', fs.readdirSync(__dirname).join(', '));
+
 const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
 
 async function searchAudius(query) {
   const { data } = await axios.get('https://api.audius.co/v1/tracks/search', {
@@ -31,21 +45,31 @@ async function searchAudius(query) {
 
 async function findTracks(input) {
   const parts = input.split(/\s+by\s+/i);
+  let titleQ = input;
+  let artistQ = '';
   if (parts.length === 2) {
-    const artist = parts[1].trim().toLowerCase();
-    const byTitle = await searchAudius(parts[0].trim());
-    const matched = byTitle.filter((t) => t.user.name.toLowerCase().includes(artist));
-    if (matched.length) return matched;
+    titleQ = parts[0].trim();
+    artistQ = parts[1].trim();
   }
-  let tracks = await searchAudius(input.replace(/\s+by\s+/i, ' '));
-  if (tracks.length) return tracks;
-  const words = input.split(/\s+/);
-  if (words.length > 1) {
-    tracks = await searchAudius(words.slice(0, -1).join(' '));
-    if (tracks.length) return tracks;
-    tracks = await searchAudius(words.slice(1).join(' '));
+  const queries = [...new Set([
+    input.replace(/\s+by\s+/i, ' '),
+    titleQ,
+    `${titleQ} ${artistQ}`.trim()
+  ])];
+  const need = norm(`${titleQ} ${artistQ}`).split(' ').filter(Boolean);
+
+  const seen = new Map();
+  for (const q of queries) {
+    for (const t of await searchAudius(q)) seen.set(t.id, t);
   }
-  return tracks;
+  const good = [...seen.values()].filter((t) => {
+    if (BLOCKED.test(t.title) || BLOCKED.test(t.user.name)) return false;
+    const hay = norm(`${t.title} ${t.user.name}`);
+    return need.every((w) => hay.includes(w));
+  });
+  const nt = norm(titleQ);
+  good.sort((a, b) => (norm(b.title) === nt) - (norm(a.title) === nt));
+  return good;
 }
 
 async function start() {
@@ -94,7 +118,7 @@ async function start() {
 
     try {
       if (/^[!.]help$/i.test(text)) {
-        return reply('💙 *DREAMER* 💙\n\nCommands:\n.song <song name by singer>\n.anime <name>\n\nExample: .song I\'m a mess by urban chords');
+        return reply('💙 *DREAMER* 💙\n\nCommands:\n.song <song name by singer>\n.anime <name>\n\nExample: .song Last Last by Burna Boy');
       }
 
       const anime = text.match(/^[!.]anime\s+(.+)/i);
@@ -136,8 +160,9 @@ async function start() {
           `📦 *Size:* ${sizeMB} MB\n` +
           `🔷 *Source:* Audius\n\n` +
           `_Powered by Dreamer_`;
-        if (fs.existsSync(BANNER)) {
-          await sock.sendMessage(jid, { image: fs.readFileSync(BANNER), caption }, { quoted: m });
+        const bannerPath = findBanner();
+        if (bannerPath) {
+          await sock.sendMessage(jid, { image: fs.readFileSync(bannerPath), caption }, { quoted: m });
         } else {
           await reply(caption);
         }
