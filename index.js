@@ -874,3 +874,33 @@ async function main() {
 }
 
 main().catch((e) => console.log('Startup error:', e.message));
+// newer version of this function: it replaces the one defined higher up in the file
+async function getWaVersion() {
+  if (process.env.WA_VERSION) {
+    const v = process.env.WA_VERSION.split(/[.,]/).map(Number).filter((n) => !Number.isNaN(n));
+    if (v.length === 3) {
+      console.log('WhatsApp version (from WA_VERSION):', v.join('.'));
+      return v;
+    }
+  }
+  try {
+    const res = await fetch('https://web.whatsapp.com/sw.js', {
+      headers: {
+        'sec-fetch-site': 'none',
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.text();
+    const m = data.match(/\\?"client_revision\\?":\s*(\d+)/);
+    if (!m) throw new Error('revision not found');
+    const v = [2, 3000, Number(m[1])];
+    console.log('WhatsApp version (live):', v.join('.'));
+    return v;
+  } catch (e) {
+    console.log('Live version lookup failed:', e.message);
+  }
+  const fallback = [2, 3000, 1056665813];
+  console.log('WhatsApp version (fallback):', fallback.join('.'));
+  return fallback;
+}
